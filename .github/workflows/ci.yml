@@ -136,3 +136,9 @@ jobs:
           uptime
           taskset -c 0 "$RUNNER_TEMP/bench" -dir "$RUNNER_TEMP/benchdata" -rounds 15 | tee "$RUNNER_TEMP/bench.md"
           cat "$RUNNER_TEMP/bench.md" >> "$GITHUB_STEP_SUMMARY"
+      # The previous and the current release, each from a clean clone, rounds
+      # alternating on the same runner: what a change did, free of runner drift.
+      - run: |
+          go build -o "$RUNNER_TEMP/ab" ./internal/ab
+          taskset -c 0 "$RUNNER_TEMP/ab" --repo https://github.com/go-binfmt/fdt -a v0.1.0 -b v0.1.1 --rounds 15 | tee "$RUNNER_TEMP/ab.md"
+          cat "$RUNNER_TEMP/ab.md" >> "$GITHUB_STEP_SUMMARY"
