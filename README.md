@@ -105,7 +105,17 @@ is the fair comparison. Open (issue #2): `Parse` of a node-heavy blob is
 below libfdt (0.93x at 2000 nodes, 0.57x at 100000) because it allocates and
 collects many small objects; on a 24 MiB payload it ties libfdt's malloc plus
 memcpy (0.99x), the floor of one allocation and one copy. For large payloads
-use `ParseShared` and `AppendMarshal`. `Marshal` writes every byte of a fresh
+use `ParseShared` and `AppendMarshal`.
+
+**Memory model of `Parse`.** A first pass over the structure block counts the
+nodes, properties and children it actually contains (bounded by the blob size),
+then `Parse` allocates one `[]Node`, one `[]Prop` and one `[]*Node` and cuts
+each node's `Props` and `Children` from them with capacity limited to the
+node's own region: an `append` by a caller reallocates and never writes into a
+neighbour. About 30 allocations per `Parse` at 2000 nodes, whatever the node
+count (600567 before at 100000 nodes). The price is that the whole tree lives
+as long as any one `*Node` or `Prop` slice taken from it does; copy what you
+keep if you drop the tree. `Marshal` writes every byte of a fresh
 buffer without zeroing it first; `TestMarshalWritesEveryByte` and
 `FuzzMarshalNoZero` check that none of it is left to old memory.
 
