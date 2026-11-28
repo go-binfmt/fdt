@@ -146,12 +146,13 @@ func parseBench(s string) []sample {
 }
 
 func median(v []float64) float64 {
-	if len(v) == 0 {
-		return 0
-	}
 	s := slices.Clone(v)
 	slices.Sort(s)
-	return s[len(s)/2]
+	var m float64
+	if len(s) > 0 {
+		m = s[len(s)/2]
+	}
+	return m
 }
 
 func sh(dir, name string, args ...string) error {

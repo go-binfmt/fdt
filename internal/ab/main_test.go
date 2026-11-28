@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -17,8 +18,14 @@ func TestParseBench(t *testing.T) {
 	if got[1].name != "BenchmarkOther" || got[1].ns != 12.5 || got[1].allocs != 0 {
 		t.Fatalf("second line = %+v", got[1])
 	}
-	if median(nil) != 0 || median([]float64{3, 1, 2}) != 2 {
-		t.Fatal("median")
+}
+
+func TestMedian(t *testing.T) {
+	if m := median(nil); m != 0 {
+		t.Fatalf("median(nil) = %v", m)
+	}
+	if m := median([]float64{3, 1, 2}); m != 2 {
+		t.Fatalf("median = %v", m)
 	}
 }
 
@@ -32,12 +39,9 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// A tiny module with one tag run twice: the driver clones, builds, alternates
-// and prints one row per benchmark.
-func TestRunOnTinyRepo(t *testing.T) {
-	repo := t.TempDir()
-	os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module github.com/go-binfmt/fdt\n\ngo 1.24\n"), 0o644)
-	os.WriteFile(filepath.Join(repo, "fdt.go"), []byte(`package fdt
+const tinyLib = `package fdt
+
+import "errors"
 
 type Node struct{}
 
@@ -47,35 +51,102 @@ func (n *Node) Set(string, []byte)             {}
 
 type Tree struct{ Root *Node }
 
+var errBoom = errors.New("boom")
+
 func New() *Tree                                       { return &Tree{Root: &Node{}} }
 func (t *Tree) AppendMarshal(b []byte) ([]byte, error) { return append(b, 1), nil }
 func (t *Tree) Marshal() ([]byte, error)               { return []byte{1}, nil }
 func Parse(b []byte) (*Tree, error)                    { return New(), nil }
-`), 0o644)
+`
+
+// repoWith builds a one-commit repository tagged v1 holding a tiny fdt module
+// and the extra files given (a name ending in / is a directory with a file).
+func repoWith(t *testing.T, lib string, extra map[string]string) string {
+	t.Helper()
+	repo := t.TempDir()
+	files := map[string]string{"go.mod": "module github.com/go-binfmt/fdt\n\ngo 1.24\n", "fdt.go": lib}
+	for k, v := range extra {
+		files[k] = v
+	}
+	for name, body := range files {
+		p := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	git(t, repo, "init", "-q", "-b", "main")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "x")
 	git(t, repo, "tag", "v1")
+	return repo
+}
+
+func exec2(args ...string) (string, error) {
 	var out bytes.Buffer
 	cmd := RootCmd()
 	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"--repo", repo, "-a", "v1", "-b", "v1", "--rounds", "2", "--benchtime", "10x"})
-	if err := cmd.Execute(); err != nil {
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+func wantErr(t *testing.T, err error, sub string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), sub) {
+		t.Fatalf("error = %v, want one containing %q", err, sub)
+	}
+}
+
+func TestRunOnTinyRepo(t *testing.T) {
+	repo := repoWith(t, tinyLib, nil)
+	out, err := exec2("--repo", repo, "-a", "v1", "-b", "v1", "--rounds", "2", "--benchtime", "10x")
+	if err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"BenchmarkABAppendReuse", "BenchmarkABMarshalFresh", "BenchmarkABParse"} {
-		if !bytes.Contains(out.Bytes(), []byte(n)) {
-			t.Errorf("no row for %s in\n%s", n, out.String())
+		if !strings.Contains(out, n) {
+			t.Errorf("no row for %s in\n%s", n, out)
 		}
 	}
 }
 
 func TestRoundsRefused(t *testing.T) {
-	cmd := RootCmd()
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"-a", "x", "-b", "y", "--rounds", "0"})
-	if err := cmd.Execute(); err == nil {
-		t.Fatal("rounds 0 accepted")
-	}
+	_, err := exec2("-a", "x", "-b", "y", "--rounds", "0")
+	wantErr(t, err, "rounds must be at least 1")
+}
+
+func TestNoTempDir(t *testing.T) {
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
+	_, err := exec2("--repo", ".", "-a", "x", "-b", "y")
+	wantErr(t, err, "no such file")
+}
+
+func TestUnknownTag(t *testing.T) {
+	repo := repoWith(t, tinyLib, nil)
+	_, err := exec2("--repo", repo, "-a", "nope", "-b", "v1", "--dir", t.TempDir())
+	wantErr(t, err, "git clone")
+}
+
+func TestBenchFileNotWritable(t *testing.T) {
+	// the tag already holds a directory where the benchmark file must go
+	repo := repoWith(t, tinyLib, map[string]string{"ab_bench_test.go/keep": "x"})
+	_, err := exec2("--repo", repo, "-a", "v1", "-b", "v1", "--dir", t.TempDir())
+	wantErr(t, err, "is a directory")
+}
+
+func TestBuildFails(t *testing.T) {
+	repo := repoWith(t, "package fdt\n", nil)
+	_, err := exec2("--repo", repo, "-a", "v1", "-b", "v1", "--dir", t.TempDir())
+	wantErr(t, err, "go test -c")
+}
+
+func TestBenchmarkFails(t *testing.T) {
+	lib := strings.Replace(tinyLib, "return []byte{1}, nil", "return nil, errBoom", 1)
+	repo := repoWith(t, lib, nil)
+	_, err := exec2("--repo", repo, "-a", "v1", "-b", "v1", "--rounds", "1", "--benchtime", "1x", "--dir", t.TempDir())
+	wantErr(t, err, "v1:")
 }
