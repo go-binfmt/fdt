@@ -76,37 +76,38 @@ Single core, interleaved rounds, against libfdt (C, `-O2`): `fdt.Parse` against
 -dir <dir>` reproduces it; CI runs it pinned (`taskset -c 0`) and prints the
 table in the job summary.
 
-Measured by the CI `bench` job (linux/amd64 runner, `taskset -c 0`, 2026-11-28, load 0.97, median ns/op, ratio = libfdt / fdt, so above 1 means fdt is faster). Each owning call is shown against the libfdt mode that does the same work (`parse-own`: malloc + memcpy + check + visit; `write-fresh`: a new malloc buffer per call), and against libfdt in place or into a reused buffer:
+Measured by the CI `bench` job (linux/amd64 runner, `taskset -c 0`, 2026-11-28, load 0.43, median ns/op, ratio = libfdt / fdt, so above 1 means fdt is faster). Each owning call is shown against the libfdt mode that does the same work (`parse-own`: malloc + memcpy + check + visit; `write-fresh`: a new malloc buffer per call), and against libfdt in place or into a reused buffer:
 
 | blob | operation | libfdt | fdt | libfdt / fdt |
 |---|---|---:|---:|---:|
-| board 40 nodes (7.3 KiB) | Parse vs libfdt on a private copy | 25.5 us | 14.3 us | 1.79x |
-| board 40 nodes (7.3 KiB) | ParseShared vs libfdt in place | 25.5 us | 12.8 us | 1.99x |
-| board 40 nodes (7.3 KiB) | Marshal vs libfdt into a fresh buffer | 25.4 us | 10.6 us | 2.39x |
-| board 40 nodes (7.3 KiB) | AppendMarshal vs libfdt into a reused buffer | 25.4 us | 10.2 us | 2.48x |
-| board 2000 nodes (349.9 KiB) | Parse vs libfdt on a private copy | 1.25 ms | 705.1 us | 1.77x |
-| board 2000 nodes (349.9 KiB) | ParseShared vs libfdt in place | 1.24 ms | 661.7 us | 1.88x |
-| board 2000 nodes (349.9 KiB) | Marshal vs libfdt into a fresh buffer | 1.24 ms | 391.9 us | 3.17x |
-| board 2000 nodes (349.9 KiB) | AppendMarshal vs libfdt into a reused buffer | 1.24 ms | 382.0 us | 3.26x |
-| board 100000 nodes (17.1 MiB) | Parse vs libfdt on a private copy | 63.74 ms | 42.76 ms | 1.49x |
-| board 100000 nodes (17.1 MiB) | ParseShared vs libfdt in place | 62.34 ms | 39.20 ms | 1.59x |
-| board 100000 nodes (17.1 MiB) | Marshal vs libfdt into a fresh buffer | 72.60 ms | 24.89 ms | 2.92x |
-| board 100000 nodes (17.1 MiB) | AppendMarshal vs libfdt into a reused buffer | 63.70 ms | 24.92 ms | 2.56x |
-| FIT-like, 3 x 8 MiB data (24.0 MiB) | Parse vs libfdt on a private copy | 1.71 ms | 4.49 ms | 0.38x |
-| FIT-like, 3 x 8 MiB data (24.0 MiB) | Parse vs libfdt in place (no copy) | 8.6 us | 4.49 ms | 0.00x |
-| FIT-like, 3 x 8 MiB data (24.0 MiB) | ParseShared vs libfdt in place | 8.6 us | 4.5 us | 1.90x |
-| FIT-like, 3 x 8 MiB data (24.0 MiB) | Marshal vs libfdt into a fresh buffer | 15.64 ms | 4.49 ms | 3.48x |
-| FIT-like, 3 x 8 MiB data (24.0 MiB) | Marshal vs libfdt into a reused buffer | 3.43 ms | 4.49 ms | 0.76x |
-| FIT-like, 3 x 8 MiB data (24.0 MiB) | AppendMarshal vs libfdt into a reused buffer | 3.43 ms | 1.01 ms | 3.40x |
+| board 40 nodes (7.3 KiB) | Parse vs libfdt on a private copy | 19.6 us | 15.1 us | 1.29x |
+| board 40 nodes (7.3 KiB) | ParseShared vs libfdt in place | 19.4 us | 14.6 us | 1.33x |
+| board 40 nodes (7.3 KiB) | Marshal vs libfdt into a fresh buffer | 26.0 us | 9.2 us | 2.81x |
+| board 40 nodes (7.3 KiB) | AppendMarshal vs libfdt into a reused buffer | 25.8 us | 8.7 us | 2.98x |
+| board 2000 nodes (349.9 KiB) | Parse vs libfdt on a private copy | 931.8 us | 1.00 ms | 0.93x |
+| board 2000 nodes (349.9 KiB) | ParseShared vs libfdt in place | 950.5 us | 963.0 us | 0.99x |
+| board 2000 nodes (349.9 KiB) | Marshal vs libfdt into a fresh buffer | 1.23 ms | 378.1 us | 3.27x |
+| board 2000 nodes (349.9 KiB) | AppendMarshal vs libfdt into a reused buffer | 1.23 ms | 343.4 us | 3.57x |
+| board 100000 nodes (17.1 MiB) | Parse vs libfdt on a private copy | 48.31 ms | 84.96 ms | 0.57x |
+| board 100000 nodes (17.1 MiB) | ParseShared vs libfdt in place | 47.43 ms | 66.99 ms | 0.71x |
+| board 100000 nodes (17.1 MiB) | Marshal vs libfdt into a fresh buffer | 68.61 ms | 25.67 ms | 2.67x |
+| board 100000 nodes (17.1 MiB) | AppendMarshal vs libfdt into a reused buffer | 58.14 ms | 25.58 ms | 2.27x |
+| FIT-like, 3 x 8 MiB data (24.0 MiB) | Parse vs libfdt on a private copy | 548.4 us | 554.1 us | 0.99x |
+| FIT-like, 3 x 8 MiB data (24.0 MiB) | ParseShared vs libfdt in place | 6.6 us | 3.7 us | 1.77x |
+| FIT-like, 3 x 8 MiB data (24.0 MiB) | Marshal vs libfdt into a fresh buffer | 17.53 ms | 587.2 us | 29.86x |
+| FIT-like, 3 x 8 MiB data (24.0 MiB) | AppendMarshal vs libfdt into a reused buffer | 1.85 ms | 575.7 us | 3.22x |
 
-The FIT-like rows below 1 are the owning calls on a 24 MiB payload: `Parse`
-copies the blob (one allocation, one copy) and `Marshal` allocates its
-output; libfdt in place does neither, and its private-copy mode is 2.6x faster
-than `Parse` on this blob, a gap still open (issue #2). For large payloads use
-`ParseShared` and `AppendMarshal`, which do the same work as libfdt and are
-faster. `Marshal` writes every byte of a fresh buffer without zeroing it first;
-`TestMarshalWritesEveryByte` and `FuzzMarshalNoZero` check that none of it is
-left to old memory.
+Each case is timed with only its own data live, as libfdt runs one case per
+process. An earlier table of this section kept every case's tree live, which
+made the garbage collector run rarely and flattered the node-heavy `Parse`
+rows (1.49x to 1.79x); a collector-free reference against a small live heap
+is the fair comparison. Open (issue #2): `Parse` of a node-heavy blob is
+below libfdt (0.93x at 2000 nodes, 0.57x at 100000) because it allocates and
+collects many small objects; on a 24 MiB payload it ties libfdt's malloc plus
+memcpy (0.99x), the floor of one allocation and one copy. For large payloads
+use `ParseShared` and `AppendMarshal`. `Marshal` writes every byte of a fresh
+buffer without zeroing it first; `TestMarshalWritesEveryByte` and
+`FuzzMarshalNoZero` check that none of it is left to old memory.
 
 ## Licence
 
