@@ -5,6 +5,8 @@ import (
 	"io"
 	"math"
 	"slices"
+	"strings"
+	"unsafe"
 )
 
 // maxSize is the largest blob, structure block or property the format's
@@ -50,7 +52,13 @@ func (t *Tree) AppendMarshal(dst []byte) ([]byte, error) {
 		return nil, formatErr("blob of %d bytes exceeds the 32-bit size limit", total)
 	}
 	start := len(dst)
-	dst = slices.Grow(dst, int(total))[:start+int(total)]
+	if cap(dst) == 0 {
+		// A fresh buffer: every byte of it is written below, so it is not
+		// zeroed first (on a 24 MiB blob the zeroing pass cost twice the copy).
+		dst = noZeroBytes(int(total))
+	} else {
+		dst = slices.Grow(dst, int(total))[:start+int(total)]
+	}
 	out := dst[start:]
 	be := binary.BigEndian
 	be.PutUint32(out[0:], Magic)
@@ -76,6 +84,18 @@ func (t *Tree) AppendMarshal(dst []byte) ([]byte, error) {
 	be.PutUint32(w.out[w.pos:], tokEnd)
 	copy(out[offStrings:], w.strtab)
 	return dst, nil
+}
+
+// noZeroBytes returns n bytes of uninitialised memory, which the caller must
+// overwrite entirely before use. strings.Builder allocates without zeroing
+// (it is about to be written); its backing array is reached through the
+// string it returns, which nothing else refers to.
+func noZeroBytes(n int) []byte {
+	var sb strings.Builder
+	sb.Grow(n)
+	sb.WriteByte(0)
+	s := sb.String()
+	return unsafe.Slice(unsafe.StringData(s), sb.Cap())[:n:n]
 }
 
 // WriteTo marshals the tree and writes it to dst.
