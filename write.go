@@ -55,7 +55,7 @@ func (t *Tree) AppendMarshal(dst []byte) ([]byte, error) {
 	if cap(dst) == 0 {
 		// A fresh buffer: every byte of it is written below, so it is not
 		// zeroed first (on a 24 MiB blob the zeroing pass cost twice the copy).
-		dst = noZeroBytes(int(total))
+		dst = allocOut(int(total))
 	} else {
 		dst = slices.Grow(dst, int(total))[:start+int(total)]
 	}
@@ -86,10 +86,25 @@ func (t *Tree) AppendMarshal(dst []byte) ([]byte, error) {
 	return dst, nil
 }
 
+// allocOut allocates the output of a Marshal with no buffer to reuse. It is a
+// variable only so the tests can hand AppendMarshal memory full of 0xAA and
+// prove that every byte of the blob is written, none left to old heap data.
+//
+// Every byte of [0, total) is written by AppendMarshal: the header (40 bytes,
+// ten words), the reservation pairs and their (0, 0) terminator (clear), then
+// emit: each token, each node name followed by its NUL and padding (clear),
+// each property header, value and padding to 4 bytes (clear), the END_NODE
+// tokens and FDT_END; then the strings block (copy). The blocks are adjacent:
+// offStruct = 40 + reservation block and offStrings = offStruct + structSize,
+// so there is no gap and no header slack.
+var allocOut = noZeroBytes
+
 // noZeroBytes returns n bytes of uninitialised memory, which the caller must
 // overwrite entirely before use. strings.Builder allocates without zeroing
 // (it is about to be written); its backing array is reached through the
-// string it returns, which nothing else refers to.
+// string it returns, which nothing else refers to. TestNoZeroBytes fails if a
+// Go release changes what this relies on (the slice must have the length and
+// capacity asked for and be fully writable).
 func noZeroBytes(n int) []byte {
 	var sb strings.Builder
 	sb.Grow(n)
