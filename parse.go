@@ -190,6 +190,7 @@ func parse(b []byte, copyBlob bool) (*Tree, error) {
 	// bytes as the property values, which are the only ones a caller can write
 	// to: the bytes of a name are never reachable as a []byte.
 	p.names = unsafe.String(unsafe.SliceData(p.arena), len(p.arena))
+	p.count()
 	root, err := p.walk()
 	if err != nil {
 		return nil, err
@@ -212,6 +213,80 @@ type parser struct {
 	strs  string // strings block
 
 	nul []int32 // positions of NUL bytes in strs, built when a name is long
+
+	// Slabs, sized by count: one allocation each for every node, every
+	// property and every child pointer, cut into per-node slices whose
+	// capacity ends at the node's own region (an append by a caller
+	// reallocates and cannot touch a neighbour).
+	nodes  []Node
+	props  []Prop
+	kids   []*Node
+	counts []nodeCount
+	ni     int // next node in nodes
+	pi, ki int // next free slot in props and kids
+}
+
+// nodeCount is what the counting pass found for one node, in blob order.
+type nodeCount struct{ props, kids int32 }
+
+// count scans the structure block once, with the checks of walk that bound a
+// token's extent, and sizes the slabs. It stops where walk will fail, so the
+// counts never exceed what the tokens actually present allow: a node takes at
+// least 8 bytes (token and a NUL-terminated name padded to 4), a property 12,
+// hence len(sb)/8 nodes and len(sb)/12 properties at the very most, and the
+// slabs are never larger than the tokens scanned.
+func (p *parser) count() {
+	sb := p.sb
+	var stack []int32
+	pos, totalProps := 0, 0
+scan:
+	for pos+4 <= len(sb) {
+		tok := be32(sb[pos:])
+		pos += 4
+		switch tok {
+		case tokNop:
+		case tokBeginNode:
+			i := bytes.IndexByte(sb[pos:], 0)
+			if i < 0 || pos+align4(i+1) > len(sb) || len(stack) >= MaxDepth {
+				break scan
+			}
+			pos += align4(i + 1)
+			if len(stack) > 0 {
+				p.counts[stack[len(stack)-1]].kids++
+			}
+			stack = append(stack, int32(len(p.counts)))
+			p.counts = append(p.counts, nodeCount{})
+		case tokEndNode:
+			if len(stack) == 0 {
+				break scan
+			}
+			stack = stack[:len(stack)-1]
+		case tokProp:
+			if len(stack) == 0 || pos+8 > len(sb) {
+				break scan
+			}
+			ln := int(be32(sb[pos:]))
+			pos += 8
+			if ln < 0 || ln > len(sb)-pos || align4(ln) > len(sb)-pos {
+				break scan
+			}
+			p.counts[stack[len(stack)-1]].props++
+			totalProps++
+			pos += align4(ln)
+		default: // FDT_END or an unknown token: walk decides which
+			break scan
+		}
+	}
+	p.size(totalProps)
+}
+
+func (p *parser) size(totalProps int) {
+	n := len(p.counts)
+	p.nodes = make([]Node, n)
+	p.props = make([]Prop, totalProps)
+	if n > 1 {
+		p.kids = make([]*Node, n-1)
+	}
 }
 
 const linearNames = 8
@@ -278,7 +353,20 @@ func (p *parser) walk() (*Node, error) {
 			if len(stack) >= MaxDepth {
 				return nil, formatErr("nesting deeper than %d", MaxDepth)
 			}
-			n := &Node{Name: name}
+			n := &p.nodes[p.ni]
+			n.Name = name
+			c := p.counts[p.ni]
+			p.ni++
+			if c.props > 0 {
+				e := p.pi + int(c.props)
+				n.Props = p.props[p.pi:p.pi:e]
+				p.pi = e
+			}
+			if c.kids > 0 {
+				e := p.ki + int(c.kids)
+				n.Children = p.kids[p.ki:p.ki:e]
+				p.ki = e
+			}
 			if len(stack) == 0 {
 				if root != nil {
 					return nil, formatErr("a second root node follows the first")
@@ -356,7 +444,7 @@ func (f *frame) addChild(c *Node) error {
 			}
 		}
 		if len(n.Children) >= linearNames {
-			f.childSet = make(map[string]struct{}, 2*linearNames)
+			f.childSet = make(map[string]struct{}, cap(n.Children))
 			for _, o := range n.Children {
 				f.childSet[o.Name] = struct{}{}
 			}
@@ -378,7 +466,7 @@ func (f *frame) addProp(name string) error {
 			}
 		}
 		if len(n.Props) >= linearNames {
-			f.propSet = make(map[string]struct{}, 2*linearNames)
+			f.propSet = make(map[string]struct{}, cap(n.Props))
 			for i := range n.Props {
 				f.propSet[n.Props[i].Name] = struct{}{}
 			}
