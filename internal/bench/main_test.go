@@ -70,11 +70,13 @@ func TestRunErrors(t *testing.T) {
 	}
 	// the libfdt side fails, in each mode.
 	for body, want := range map[string]string{
-		"exit 1":                                     "exit status 1",
-		`[ "$1" = parse ] && echo 1 1 || exit 1`:     "libfdt write",
-		`[ "$1" = write ] && echo 1 1 || exit 1`:     "libfdt parse",
-		"echo garbage":                               "unexpected output",
-		`[ "$1" = parse ] && echo 1 1 || echo 1 2 3`: "unexpected output",
+		"exit 1":                                        "exit status 1",
+		`[ "$1" = parse ] && echo 1 1 || exit 1`:        "libfdt parse-own",
+		`[ "$1" != write ] && echo 1 1 || exit 1`:       "libfdt write",
+		`[ "$1" != write-fresh ] && echo 1 1 || exit 1`: "libfdt write-fresh",
+		`[ "$1" != parse ] && echo 1 1 || exit 1`:       "libfdt parse ",
+		"echo garbage":                                  "unexpected output",
+		`[ "$1" = parse ] && echo 1 1 || echo 1 2 3`:    "unexpected output",
 	} {
 		t.Setenv("FAKE_CC_BODY", body)
 		if err := run1(t.TempDir(), tiny()); err == nil || !strings.Contains(err.Error(), want) {

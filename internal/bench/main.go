@@ -106,7 +106,7 @@ func run(dir, cc, cflags, ldflags string, rounds int, cases []benchCase) error {
 	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("compiling the libfdt side: %v\n%s", err, out)
 	}
-	type sample struct{ cParse, goParse, goShared, cWrite, goWrite, goAppend []float64 }
+	type sample struct{ cParse, cOwn, goParse, goShared, cWrite, cFresh, goWrite, goAppend []float64 }
 	var res = make([]sample, len(cases))
 	bufs := make([][]byte, len(cases))
 	files := make([]string, len(cases))
@@ -129,6 +129,11 @@ func run(dir, cc, cflags, ldflags string, rounds int, cases []benchCase) error {
 				return err
 			}
 			res[i].cParse = append(res[i].cParse, p)
+			po, err := cNs(bin, "parse-own", files[i])
+			if err != nil {
+				return err
+			}
+			res[i].cOwn = append(res[i].cOwn, po)
 			res[i].goParse = append(res[i].goParse, goNs(func() {
 				if _, err := fdt.Parse(blobs[i]); err != nil {
 					panic(err)
@@ -139,6 +144,11 @@ func run(dir, cc, cflags, ldflags string, rounds int, cases []benchCase) error {
 				return err
 			}
 			res[i].cWrite = append(res[i].cWrite, w)
+			wf, err := cNs(bin, "write-fresh", files[i])
+			if err != nil {
+				return err
+			}
+			res[i].cFresh = append(res[i].cFresh, wf)
 			res[i].goShared = append(res[i].goShared, goNs(func() {
 				if _, err := fdt.ParseShared(blobs[i]); err != nil {
 					panic(err)
@@ -163,10 +173,12 @@ func run(dir, cc, cflags, ldflags string, rounds int, cases []benchCase) error {
 	fmt.Println("|---|---|---:|---:|---:|")
 	for i, c := range cases {
 		size := fmt.Sprintf("%s (%s)", c.name, human(len(blobs[i])))
-		row(size, "parse", res[i].cParse, res[i].goParse)
-		row(size, "parse, ParseShared (no copy)", res[i].cParse, res[i].goShared)
-		row(size, "write", res[i].cWrite, res[i].goWrite)
-		row(size, "write, AppendMarshal (reused buffer)", res[i].cWrite, res[i].goAppend)
+		row(size, "Parse vs libfdt on a private copy (malloc+memcpy)", res[i].cOwn, res[i].goParse)
+		row(size, "Parse vs libfdt in place (no copy)", res[i].cParse, res[i].goParse)
+		row(size, "ParseShared vs libfdt in place", res[i].cParse, res[i].goShared)
+		row(size, "Marshal vs libfdt into a fresh malloc buffer", res[i].cFresh, res[i].goWrite)
+		row(size, "Marshal vs libfdt into a reused buffer", res[i].cWrite, res[i].goWrite)
+		row(size, "AppendMarshal vs libfdt into a reused buffer", res[i].cWrite, res[i].goAppend)
 	}
 	return nil
 }

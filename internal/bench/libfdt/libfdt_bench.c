@@ -6,6 +6,11 @@
  *                             list of operations (untimed), then written with
  *                             the sequential-write API (fdt_create ...
  *                             fdt_finish); only the writing is timed
+ *   libfdt_bench parse-own FILE    parse on a private malloc+memcpy copy of the
+ *                             blob: what fdt.Parse does (the property values
+ *                             are the copy)
+ *   libfdt_bench write-fresh FILE  write into a newly malloc'd buffer per call,
+ *                             freed after: what fdt.Marshal does
  *
  * It prints the median ns per operation of 9 samples of at least 20 ms each,
  * and a checksum so the compiler cannot drop the work. */
@@ -111,8 +116,10 @@ int main(int argc, char **argv)
 	if (fread(buf, 1, size, f) != (size_t)size) return 1;
 	fclose(f);
 
-	int parse = strcmp(argv[1], "parse") == 0;
-	if (!parse && strcmp(argv[1], "write") != 0) return 2;
+	int own = strcmp(argv[1], "parse-own") == 0;
+	int fresh = strcmp(argv[1], "write-fresh") == 0;
+	int parse = own || strcmp(argv[1], "parse") == 0;
+	if (!parse && !fresh && strcmp(argv[1], "write") != 0) return 2;
 
 	struct op *ops = NULL;
 	size_t nops = 0;
@@ -128,10 +135,24 @@ int main(int argc, char **argv)
 		long iters = 0;
 		double t0 = now(), t1;
 		do {
-			if (parse) {
+			if (own) {
+				/* the owning counterpart of fdt.Parse: a private copy of the blob
+				 * (one allocation, one memcpy), checked and visited in place */
+				char *cp = malloc(size);
+				if (!cp) return 1;
+				memcpy(cp, buf, size);
+				if (fdt_check_full(cp, size) != 0) return 1;
+				sink += visit(cp);
+				free(cp);
+			} else if (parse) {
 				if (fdt_check_full(buf, size) != 0) return 1;
 				sink += visit(buf);
 			} else {
+				if (fresh) {
+					/* the counterpart of fdt.Marshal: a new buffer per call */
+					out = malloc((size_t)size * 2 + 4096);
+					if (!out) return 1;
+				}
 				if (fdt_create(out, size * 2 + 4096) != 0) return 1;
 				fdt_finish_reservemap(out);
 				for (size_t i = 0; i < nops; i++) {
@@ -143,6 +164,7 @@ int main(int argc, char **argv)
 				}
 				if (fdt_finish(out) != 0) return 1;
 				sink += fdt_totalsize(out);
+				if (fresh) free(out);
 			}
 			iters++;
 			t1 = now();
