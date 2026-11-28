@@ -81,17 +81,22 @@ func boardTree(n, dataBytes int) *fdt.Tree {
 	return t
 }
 
+// A benchCase builds its tree only when it is measured, and the tree is
+// dropped (and collected) before the next case: the libfdt side runs one case
+// per process, so the Go side must not carry the other cases' live heap into
+// its garbage collections (a 100000-node tree alone made the owning Parse of
+// the 24 MiB blob 2.2x slower, measured).
 type benchCase struct {
-	name string
-	tree *fdt.Tree
+	name  string
+	build func() *fdt.Tree
 }
 
 func defaultCases() []benchCase {
 	return []benchCase{
-		{"board 40 nodes", boardTree(40, 0)},
-		{"board 2000 nodes", boardTree(2000, 0)},
-		{"board 100000 nodes", boardTree(100000, 0)},
-		{"FIT-like, 3 x 8 MiB data", boardTree(10, 8<<20)},
+		{"board 40 nodes", func() *fdt.Tree { return boardTree(40, 0) }},
+		{"board 2000 nodes", func() *fdt.Tree { return boardTree(2000, 0) }},
+		{"board 100000 nodes", func() *fdt.Tree { return boardTree(100000, 0) }},
+		{"FIT-like, 3 x 8 MiB data", func() *fdt.Tree { return boardTree(10, 8<<20) }},
 	}
 }
 
@@ -106,6 +111,25 @@ func run(dir, cc, cflags, ldflags string, rounds int, cases []benchCase) error {
 	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("compiling the libfdt side: %v\n%s", err, out)
 	}
+	fmt.Printf("fdt vs libfdt (C, -O2), single core, %d interleaved rounds, median ns/op, %s/%s, %s\n\n", rounds, runtime.GOOS, runtime.GOARCH, runtime.Version())
+	fmt.Println("| blob | operation | libfdt | fdt | libfdt / fdt |")
+	fmt.Println("|---|---|---:|---:|---:|")
+	for _, bc := range cases {
+		if err := measure(bin, dir, rounds, bc); err != nil {
+			return err
+		}
+		runtime.GC() // the case's tree and blobs are unreachable now
+	}
+	return nil
+}
+
+// measure runs one case alone: its tree is the only large live object while it
+// is timed.
+func measure(bin, dir string, rounds int, bc benchCase) error {
+	cases := []struct {
+		name string
+		tree *fdt.Tree
+	}{{bc.name, bc.build()}}
 	type sample struct{ cParse, cOwn, goParse, goShared, cWrite, cFresh, goWrite, goAppend []float64 }
 	var res = make([]sample, len(cases))
 	bufs := make([][]byte, len(cases))
@@ -168,9 +192,6 @@ func run(dir, cc, cflags, ldflags string, rounds int, cases []benchCase) error {
 			}))
 		}
 	}
-	fmt.Printf("fdt vs libfdt (C, -O2), single core, %d interleaved rounds, median ns/op, %s/%s, %s\n\n", rounds, runtime.GOOS, runtime.GOARCH, runtime.Version())
-	fmt.Println("| blob | operation | libfdt | fdt | libfdt / fdt |")
-	fmt.Println("|---|---|---:|---:|---:|")
 	for i, c := range cases {
 		size := fmt.Sprintf("%s (%s)", c.name, human(len(blobs[i])))
 		row(size, "Parse vs libfdt on a private copy (malloc+memcpy)", res[i].cOwn, res[i].goParse)

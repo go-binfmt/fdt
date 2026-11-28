@@ -30,7 +30,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func tiny() []benchCase { return []benchCase{{"tiny", boardTree(3, 16)}} }
+func tiny() []benchCase { return []benchCase{{"tiny", func() *fdt.Tree { return boardTree(3, 16) }}} }
 
 func TestRun(t *testing.T) {
 	t.Setenv("FAKE_CC", "1")
@@ -59,7 +59,7 @@ func TestRunErrors(t *testing.T) {
 	}
 	t.Setenv("FAKE_CC_FAIL", "0")
 	// a tree that cannot be marshalled.
-	if err := run1(t.TempDir(), []benchCase{{"bad", &fdt.Tree{}}}); err == nil || !strings.Contains(err.Error(), "no root") {
+	if err := run1(t.TempDir(), []benchCase{{"bad", func() *fdt.Tree { return &fdt.Tree{} }}}); err == nil || !strings.Contains(err.Error(), "no root") {
 		t.Errorf("unmarshallable tree: %v", err)
 	}
 	// the blob cannot be written: its path is a directory.
@@ -102,6 +102,11 @@ func TestBoardTree(t *testing.T) {
 	}
 	if len(defaultCases()) != 4 {
 		t.Error("default cases changed")
+	}
+	for _, c := range defaultCases() {
+		if c.build() == nil {
+			t.Errorf("case %s builds no tree", c.name)
+		}
 	}
 }
 
